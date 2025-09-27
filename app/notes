@@ -1,0 +1,67 @@
+routers/: HTTP katmanı. İş kuralı içermez.
+services/: NASA’dan çekme ve normalize etme.
+utils/: formüller ve küçük yardımcılar.
+domain/: şema ve sabitler.
+core/: config ve cache.
+
+main.py
+FastAPI uygulamasını başlatır.
+CORS açar.
+Router’ları yükler: /ping, /coords, /power/*, /risk.
+routers/health.py
+GET /ping → servis ayakta mı kontrolü.
+GET /coords?lat&lon → basit echo, frontend bağlantı testi.
+routers/power.py
+Ortak: 6 saatlik TTLCache, tarih doğrulama (YYYYMMDD), hatalı tarih için 422.
+GET /power/daily
+services.nasa_power.fetch_daily_json ile NASA JSON alır.
+domain.RENAME ile kısa adları uzun kolon adlarına çevirir:
+T2M→Temperature_C, PRECTOTCORR→Precipitation_mm, WS10M→Wind_Speed_ms, RH2M→Relative_Humidity_pct, vb.
+Çıktı: { meta, series: { "Temperature_C": { "YYYY-MM-DD": value }, ... } }
+GET /power/processed
+services.nasa_power.fetch_processed_csv ile NASA CSV yolunu kullanır.
+Günlük satır için türev metrikleri hesaplar: Heat_Index_C, Dew_Point_C, Condition.
+Negatif yağışları 0’a kırpar.
+Çıktı: { series: { "YYYY-MM-DD": {Temperature_C, Relative_Humidity_pct, Precipitation_mm, Wind_Speed_ms, Heat_Index_C, Dew_Point_C, Condition} } }
+Her iki endpoint de cache sonuçlarını aynı anahtar mantığı ile döndürür (cached: true/false).
+routers/risk.py
+GET /risk?lat&lon&date
+Şimdilik dummy skorlar üretir: hot, cold, windy, wet, uncomfortable, confidence.
+Tarih formatı yanlışsa 422.
+services/nasa_power.py
+fetch_daily_json(lat, lon, start, end, community)
+NASA POWER temporal/daily/point JSON’u çeker.
+Router tarafında rename yapılacağı için burada ham parametre bloğunu döndürür.
+fetch_processed_csv(lat, lon, start, end, community)
+Aynı uçtan CSV çeker.
+Satırları tarihe dönüştürür (YEAR/MO/DY veya YYYYMMDD).
+RENAME’e göre alanları okur, sayıya çevirir, yağışı negatifse 0 yapar.
+utils.metrics ile Heat_Index_C, Dew_Point_C, Condition hesaplar.
+Gün string’i → değerler sözlüğü döndürür.
+utils/dates.py
+validate_yyyymmdd(s) → YYYYMMDD format kontrolü; hata durumunda ValueError.
+iso(s) → YYYYMMDD → YYYY-MM-DD string dönüşümü.
+utils/metrics.py
+heat_index_c(temp_c, rh_pct)
+NOAA formülü + düşük aralıkta Steadman ortalaması, kuru/nemli düzeltmeleri.
+Alan dışı koşullarda HI≈T. Çıktı °C.
+dew_point_c(temp_c, rh_pct)
+Magnus yaklaşımı. Çıktı °C.
+classify_conditions(temp, wind, rain, rh)
+Basit kurallarla etiket: very cold/hot/windy/wet, uncomfortable (humid), ideal/comfortable, aksi halde normal.
+Eksik veri varsa unknown.
+domain/rename_map.py
+RENAME sözlüğü: NASA kısa ad → uygulama kolon adı.
+REQUESTED string: API’ye istenecek tüm parametrelerin virgülle birleştirilmiş hali.
+core/*
+(Varsa) ortak cache/config gibi altyapı parçaları. Şu an kritik değil.
+Paketleme ve import
+app/ ve alt klasörlerde boş __init__.py var.
+Tüm importlar paketli: from app.routers..., from app.utils... vb.
+Çalıştırma: uvicorn app.main:app --reload.
+Akış
+Frontend /power/daily ile ham, /power/processed ile işlenmiş veri ister.
+power.py tarihleri doğrular, cache’i kontrol eder, NASA’dan çeker.
+Gerekirse utils.metrics ile türevler hesaplanır.
+JSON döndürülür; frontend konsola veya karta yazar.
+/risk gün 8’de dummy, ileride işlenmiş veriye bağlanır.
